@@ -1,0 +1,74 @@
+export type AgentStatus = "idle" | "running" | "paused" | "error";
+export type TaskStatus =
+  | "pending"
+  | "running"
+  | "paused"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "blocked";
+
+export interface Agent {
+  id: string;
+  name: string;
+  role: string;
+  objective: string | null;
+  status: AgentStatus;
+  model: string;
+  maxParallel: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PlanStep {
+  id: string;
+  title: string;
+  detail: string;
+  tool: string;
+  dependsOn: string[];
+  status: TaskStatus;
+  attempts: number;
+  result: string | null;
+  error: string | null;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+export interface TaskRow {
+  id: string;
+  agentId: string;
+  objective: string;
+  status: TaskStatus;
+  plan: PlanStep[];
+  summary: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface LogRow {
+  id: number;
+  agentId: string;
+  taskId: string | null;
+  stepId: string | null;
+  level: "info" | "tool" | "success" | "warn" | "error" | "llm";
+  message: string;
+  data: string | null;
+  createdAt: number;
+}
+
+export interface MemoryRow {
+  id: number;
+  agentId: string | null;
+  taskId: string | null;
+  kind: string;
+  content: string;
+  createdAt: number;
+}
+
+export interface Settings {
+  baseUrl: string;
+  apiKey: string; // never sent to client in full
+  model: string;
+  hasKey: boolean;
+  tavily: boolean;
+}

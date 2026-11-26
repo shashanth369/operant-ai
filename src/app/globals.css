@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html, body { height: 100%; }
+body {
+  background: radial-gradient(1200px 600px at 80% -10%, rgba(109,139,255,0.08), transparent 60%),
+              radial-gradient(900px 500px at 0% 110%, rgba(155,109,255,0.06), transparent 60%),
+              #08090c;
+  color: #e6e8ee;
+}
+
+* { scrollbar-width: thin; scrollbar-color: #2a3042 transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: #2a3042; border-radius: 8px; }
+
+.card {
+  @apply rounded-2xl border border-line bg-panel/70 backdrop-blur;
+}
+.btn {
+  @apply inline-flex items-center gap-2 rounded-lg border border-line bg-panel2 px-3 py-1.5 text-sm text-ink transition hover:border-accent/50 hover:bg-panel2/80 disabled:opacity-40 disabled:cursor-not-allowed;
+}
+.btn-primary {
+  @apply inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-accent to-accent2 px-4 py-2 text-sm font-medium text-white shadow-glow transition hover:opacity-90 disabled:opacity-40;
+}
+.input {
+  @apply w-full rounded-lg border border-line bg-base px-3 py-2 text-sm text-ink outline-none transition placeholder:text-muted focus:border-accent/60;
+}
+.chip {
+  @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-panel2 px-2.5 py-0.5 text-xs text-muted;
+}
+.mono { font-family: var(--font-mono), ui-monospace, monospace; }
