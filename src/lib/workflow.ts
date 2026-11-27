@@ -1,29 +1,41 @@
-import { db, now } from "./db";
+import { sql, initDb, now } from "./db";
 import { chatJSON } from "./llm";
 import { dispatchTool, TOOL_CATALOG } from "./tools";
 import { log } from "./logger";
 import { remember } from "./memory";
 import type { PlanStep, Agent } from "./types";
 
-// In-memory cancellation flags: taskId -> boolean
+// In-memory fast-path cancellation (works within a single live instance).
 const cancelled = new Set<string>();
 export function cancelTask(taskId: string) {
   cancelled.add(taskId);
-}
-export function isCancelled(taskId: string) {
-  return cancelled.has(taskId);
 }
 export function clearCancel(taskId: string) {
   cancelled.delete(taskId);
 }
 
-function savePlan(taskId: string, plan: PlanStep[], status?: string, summary?: string) {
-  db.prepare(
-    "UPDATE tasks SET plan=?, status=COALESCE(?,status), summary=COALESCE(?,summary), updated_at=? WHERE id=?"
-  ).run(JSON.stringify(plan), status ?? null, summary ?? null, now(), taskId);
+async function savePlan(taskId: string, plan: PlanStep[], status?: string, summary?: string) {
+  await initDb();
+  await sql`UPDATE tasks SET plan = ${JSON.stringify(plan)},
+            status = COALESCE(${status ?? null}, status),
+            summary = COALESCE(${summary ?? null}, summary),
+            updated_at = ${now()}
+            WHERE id = ${taskId}`;
 }
-function getAgent(id: string): Agent {
-  return db.prepare("SELECT * FROM agents WHERE id=?").get(id) as Agent;
+
+async function getAgent(id: string): Promise<Agent> {
+  await initDb();
+  const r = await sql`SELECT * FROM agents WHERE id = ${id}`;
+  return r.rows[0] as Agent;
+}
+
+async function taskStatus(taskId: string): Promise<string> {
+  const r = await sql`SELECT status FROM tasks WHERE id = ${taskId}`;
+  return (r.rows[0]?.status as string) || "pending";
+}
+async function agentStatus(agentId: string): Promise<string> {
+  const r = await sql`SELECT status FROM agents WHERE id = ${agentId}`;
+  return (r.rows[0]?.status as string) || "idle";
 }
 
 /** Ask the LLM to turn an objective into a structured plan. */
@@ -60,7 +72,6 @@ export async function generatePlan(agent: Agent, objective: string): Promise<Pla
   return steps;
 }
 
-/** Decide the tool arguments for a step, given objective + prior results. */
 async function toolArgsForStep(
   agent: Agent,
   objective: string,
@@ -73,7 +84,7 @@ async function toolArgsForStep(
         role: "system",
         content:
           `You produce the arguments for a single tool call. Tool: ${step.tool}. ` +
-          TOOL_CATALOG.find((t) => t.name === step.tool)?.desc +
+          (TOOL_CATALOG.find((t) => t.name === step.tool)?.desc || "") +
           "\nReturn JSON {args:{...}}. Use prior results (facts, data) when relevant. " +
           "For create_spreadsheet, rows is an array of arrays (first row headers). " +
           "Keep content concise but complete.",
@@ -99,14 +110,14 @@ async function runStep(
   step.status = "running";
   step.startedAt = now();
   step.attempts += 1;
-  savePlan(taskId, plan);
-  log(agent.id, "info", `▶ ${step.title}`, { taskId, stepId: step.id });
+  await savePlan(taskId, plan);
+  await log(agent.id, "info", `▶ ${step.title}`, { taskId, stepId: step.id });
 
   const maxAttempts = 3;
   while (step.attempts <= maxAttempts) {
     try {
       const args = await toolArgsForStep(agent, objective, step, priorResults);
-      log(agent.id, "tool", `⚙ ${step.tool}(${JSON.stringify(args).slice(0, 300)})`, {
+      await log(agent.id, "tool", `⚙ ${step.tool}(${JSON.stringify(args).slice(0, 300)})`, {
         taskId,
         stepId: step.id,
       });
@@ -116,9 +127,9 @@ async function runStep(
       step.error = null;
       step.status = "completed";
       step.finishedAt = now();
-      savePlan(taskId, plan);
-      remember(agent.id, taskId, "result", `${step.title}: ${r.output.slice(0, 800)}`);
-      log(agent.id, "success", `✓ ${step.title}`, {
+      await savePlan(taskId, plan);
+      await remember(agent.id, taskId, "result", `${step.title}: ${r.output.slice(0, 800)}`);
+      await log(agent.id, "success", `✓ ${step.title}`, {
         taskId,
         stepId: step.id,
         data: { output: r.output.slice(0, 1000) },
@@ -126,7 +137,7 @@ async function runStep(
       return;
     } catch (e: any) {
       step.error = e?.message || String(e);
-      log(agent.id, "warn", `Attempt ${step.attempts} failed: ${step.error}`, {
+      await log(agent.id, "warn", `Attempt ${step.attempts} failed: ${step.error}`, {
         taskId,
         stepId: step.id,
       });
@@ -136,29 +147,26 @@ async function runStep(
   }
   step.status = "failed";
   step.finishedAt = now();
-  savePlan(taskId, plan);
-  log(agent.id, "error", `✗ ${step.title} failed after ${step.attempts} attempts`, {
+  await savePlan(taskId, plan);
+  await log(agent.id, "error", `✗ ${step.title} failed after ${step.attempts} attempts`, {
     taskId,
     stepId: step.id,
   });
 }
 
-/** Main entry: run a full objective to completion (background). */
+/** Main entry: run a full objective to completion. */
 export async function runObjective(agentId: string, taskId: string, objective: string) {
-  const agent = getAgent(agentId);
-  db.prepare("UPDATE agents SET status='running', objective=?, updated_at=? WHERE id=?").run(
-    objective,
-    now(),
-    agentId
-  );
+  await initDb();
+  const agent = await getAgent(agentId);
+  await sql`UPDATE agents SET status='running', objective=${objective}, updated_at=${now()} WHERE id=${agentId}`;
   clearCancel(taskId);
-  log(agentId, "llm", `New objective: ${objective}`, { taskId });
+  await log(agentId, "llm", `New objective: ${objective}`, { taskId });
 
   try {
-    log(agentId, "info", "Generating execution plan…", { taskId });
+    await log(agentId, "info", "Generating execution plan…", { taskId });
     const plan = await generatePlan(agent, objective);
-    savePlan(taskId, plan, "running");
-    remember(agentId, taskId, "objective", objective);
+    await savePlan(taskId, plan, "running");
+    await remember(agentId, taskId, "objective", objective);
 
     const completed = new Set<string>();
     const priorResults = () =>
@@ -167,34 +175,40 @@ export async function runObjective(agentId: string, taskId: string, objective: s
         .map((s) => `# ${s.title}\n${s.result}`)
         .join("\n\n");
 
-    // Execute respecting dependencies; independent ready steps run in parallel.
     let guard = 0;
     while (completed.size < plan.length && guard++ < 100) {
-      if (isCancelled(taskId)) {
+      // Cooperative cancel (DB-backed so it works across serverless instances).
+      if (cancelled.has(taskId) || (await taskStatus(taskId)) === "cancelled") {
         plan.forEach((s) => {
           if (s.status === "pending" || s.status === "running") s.status = "cancelled";
         });
-        savePlan(taskId, plan, "cancelled");
-        log(agentId, "warn", "Objective cancelled by user", { taskId });
-        db.prepare("UPDATE agents SET status='idle', updated_at=? WHERE id=?").run(now(), agentId);
+        await savePlan(taskId, plan, "cancelled");
+        await log(agentId, "warn", "Objective cancelled by user", { taskId });
+        await sql`UPDATE agents SET status='idle', updated_at=${now()} WHERE id=${agentId}`;
         return;
       }
 
+      // Cooperative pause: wait while agent is paused.
+      let waited = 0;
+      while ((await agentStatus(agentId)) === "paused" && waited < 120) {
+        await new Promise((r) => setTimeout(r, 1000));
+        waited++;
+      }
+
       const ready = plan.filter(
-        (s) =>
-          s.status === "pending" &&
-          s.dependsOn.every((d) => completed.has(d))
+        (s) => s.status === "pending" && s.dependsOn.every((d) => completed.has(d))
       );
       const failedBlocked = plan.filter(
-        (s) => s.status === "pending" && s.dependsOn.some((d) => plan.find((x) => x.id === d)?.status === "failed")
+        (s) =>
+          s.status === "pending" &&
+          s.dependsOn.some((d) => plan.find((x) => x.id === d)?.status === "failed")
       );
 
       if (!ready.length) {
         if (failedBlocked.length) {
           failedBlocked.forEach((s) => (s.status = "blocked"));
-          savePlan(taskId, plan);
-          log(agentId, "error", "Some steps blocked by failed dependencies", { taskId });
-          break;
+          await savePlan(taskId, plan);
+          await log(agentId, "error", "Some steps blocked by failed dependencies", { taskId });
         }
         break;
       }
@@ -202,16 +216,13 @@ export async function runObjective(agentId: string, taskId: string, objective: s
       const maxParallel = Math.max(1, agent.maxParallel || 3);
       const batch = ready.slice(0, maxParallel);
       const ctx = priorResults();
-      await Promise.all(
-        batch.map((s) => runStep(agent, taskId, objective, plan, s, ctx))
-      );
+      await Promise.all(batch.map((s) => runStep(agent, taskId, objective, plan, s, ctx)));
       batch.forEach((s) => completed.add(s.id));
     }
 
     const anyFailed = plan.some((s) => s.status === "failed" || s.status === "blocked");
     const finalStatus = anyFailed ? "failed" : "completed";
 
-    // Final summary from the model.
     let summary = "";
     try {
       const s = await chatJSON<{ summary: string }>(
@@ -233,16 +244,16 @@ export async function runObjective(agentId: string, taskId: string, objective: s
       summary = `Completed ${plan.filter((s) => s.status === "completed").length}/${plan.length} steps.`;
     }
 
-    savePlan(taskId, plan, finalStatus, summary);
-    remember(agentId, taskId, "summary", summary);
-    log(agentId, finalStatus === "completed" ? "success" : "error", `Objective ${finalStatus}`, {
+    await savePlan(taskId, plan, finalStatus, summary);
+    await remember(agentId, taskId, "summary", summary);
+    await log(agentId, finalStatus === "completed" ? "success" : "error", `Objective ${finalStatus}`, {
       taskId,
       data: { summary },
     });
-    db.prepare("UPDATE agents SET status='idle', updated_at=? WHERE id=?").run(now(), agentId);
+    await sql`UPDATE agents SET status='idle', updated_at=${now()} WHERE id=${agentId}`;
   } catch (e: any) {
-    log(agentId, "error", `Fatal: ${e?.message || e}`, { taskId });
-    db.prepare("UPDATE tasks SET status='failed', updated_at=? WHERE id=?").run(now(), taskId);
-    db.prepare("UPDATE agents SET status='error', updated_at=? WHERE id=?").run(now(), agentId);
+    await log(agentId, "error", `Fatal: ${e?.message || e}`, { taskId });
+    await sql`UPDATE tasks SET status='failed', updated_at=${now()} WHERE id=${taskId}`;
+    await sql`UPDATE agents SET status='error', updated_at=${now()} WHERE id=${agentId}`;
   }
 }

@@ -1,4 +1,4 @@
-import { db, now } from "./db";
+import { sql, initDb } from "./db";
 
 export interface LLMConfig {
   baseUrl: string;
@@ -6,24 +6,25 @@ export interface LLMConfig {
   model: string;
 }
 
-export function getLLMConfig(overrides?: Partial<LLMConfig>): LLMConfig {
-  const row = (key: string) =>
-    (db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as
-      | { value: string }
-      | undefined)?.value;
+async function setting(key: string): Promise<string | undefined> {
+  await initDb();
+  const r = await sql`SELECT value FROM settings WHERE key = ${key}`;
+  return (r.rows[0]?.value as string) ?? undefined;
+}
 
+export async function getLLMConfig(overrides?: Partial<LLMConfig>): Promise<LLMConfig> {
   return {
     baseUrl:
       overrides?.baseUrl ||
-      row("baseUrl") ||
+      (await setting("baseUrl")) ||
       process.env.LLM_BASE_URL ||
       "https://api.openai.com/v1",
-    apiKey: overrides?.apiKey || row("apiKey") || process.env.LLM_API_KEY || "",
-    model: overrides?.model || row("model") || process.env.LLM_MODEL || "gpt-4o-mini",
+    apiKey: overrides?.apiKey || (await setting("apiKey")) || process.env.LLM_API_KEY || "",
+    model: overrides?.model || (await setting("model")) || process.env.LLM_MODEL || "gpt-4o-mini",
   };
 }
 
-export function isConfigured(cfg = getLLMConfig()): boolean {
+export function isConfigured(cfg: LLMConfig): boolean {
   // Local servers (ollama/lmstudio/vllm) don't need a key.
   if (/localhost|127\.0\.0\.1|0\.0\.0\.0/.test(cfg.baseUrl)) return true;
   return !!cfg.apiKey;
@@ -38,7 +39,7 @@ export async function chat(
   messages: ChatMessage[],
   opts: { temperature?: number; json?: boolean; config?: LLMConfig } = {}
 ): Promise<string> {
-  const cfg = opts.config || getLLMConfig();
+  const cfg = opts.config || (await getLLMConfig());
   if (!isConfigured(cfg)) {
     throw new Error(
       "No LLM configured. Open Settings and add an OpenAI-compatible base URL + API key."

@@ -1,24 +1,28 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
+import { sql, initDb } from "@/lib/db";
 import { cancelTask } from "@/lib/workflow";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 // Control a running task: pause / resume / cancel
 export async function POST(req: Request) {
   const { taskId, action } = await req.json();
-  const task = db.prepare("SELECT * FROM tasks WHERE id=?").get(taskId) as any;
+  await initDb();
+  const task = (await sql`SELECT * FROM tasks WHERE id=${taskId}`).rows[0] as any;
   if (!task) return NextResponse.json({ error: "Task not found" }, { status: 404 });
 
   if (action === "cancel") {
-    cancelTask(taskId);
+    cancelTask(taskId); // in-memory fast path
+    await sql`UPDATE tasks SET status='cancelled' WHERE id=${taskId}`; // DB path (cross-instance)
     return NextResponse.json({ ok: true, note: "Cancellation requested" });
   }
-  // pause/resume are cooperative: pause sets agent status, resume re-arms.
   if (action === "pause") {
-    db.prepare("UPDATE agents SET status='paused' WHERE id=?").run(task.agent_id);
+    await sql`UPDATE agents SET status='paused' WHERE id=${task.agent_id}`;
     return NextResponse.json({ ok: true, note: "Agent paused (current step will finish)" });
   }
   if (action === "resume") {
-    db.prepare("UPDATE agents SET status='running' WHERE id=?").run(task.agent_id);
+    await sql`UPDATE agents SET status='running' WHERE id=${task.agent_id}`;
     return NextResponse.json({ ok: true, note: "Agent resumed" });
   }
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });

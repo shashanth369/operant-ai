@@ -3,112 +3,104 @@
 Give complex objectives to autonomous AI agents. Each agent turns an objective into a
 structured plan, executes the steps with real tools (parallel where independent, dependency
 aware), retries failures, tracks state, and delivers files plus a final summary — all visible
-in a live console.
-
-This is a real, working full‑stack app (no mocked execution, no hardcoded AI responses).
+in a live console. This is a real, working full‑stack app (no mocked execution, no hardcoded
+AI responses), built to run on **Vercel**.
 
 ## Stack
 
-- **Next.js 14 (App Router) + TypeScript** — frontend and API routes
-- **Tailwind CSS** — premium dark UI (Linear / OpenAI / dev‑tool aesthetic)
-- **SQLite** via `better-sqlite3` — agents, tasks, logs, memory, settings
+- **Next.js 14.2 (App Router) + TypeScript** — frontend and API routes
+- **Tailwind CSS** — premium dark UI
+- **Vercel Postgres** (`@vercel/postgres`) — serverless SQL, no native build step
+- **Vercel Blob** (`@vercel/blob`) — persistent file deliverables
+- **Vercel `waitUntil`** (`@vercel/functions`) — keeps the function alive for background agent runs
 - **Any OpenAI‑compatible API** — OpenAI, Groq, Together, OpenRouter, Ollama, LM Studio, vLLM
-- **Tools**: web search (Tavily or DuckDuckGo fallback), website browsing, file create/read/edit,
+- **Tools**: web search (Tavily or DuckDuckGo fallback), browsing, file create/read/edit,
   sandboxed code execution (python/node/bash), spreadsheet generation (xlsx/csv), data analysis,
   HTTP requests, task scheduling
 
-## Quick start
+## Deploy to Vercel
+
+1. Push this repo to GitHub and **Import** it in Vercel.
+2. In the Vercel project, open **Storage** and add:
+   - **Postgres** (Vercel Postgres or Neon) → sets `POSTGRES_URL` automatically.
+   - **Blob** → sets `BLOB_READ_WRITE_TOKEN` automatically.
+3. Add env var **`LLM_API_KEY`** (and optionally `LLM_BASE_URL`, `LLM_MODEL`, `TAVILY_API_KEY`),
+   or set them later in the app's **Settings** page.
+4. **Deploy.** Tables are created automatically on first request.
+
+> **Plan note:** agent runs use `maxDuration = 300`. The **Hobby** plan caps functions at 60s,
+> so long objectives need **Pro** (up to 300s). For very long jobs, move `runObjective` to a
+> background queue/worker.
+
+## Run locally
 
 ```bash
 npm install
-cp .env.example .env      # then edit .env (or configure in the UI under Settings)
+cp .env.example .env      # set POSTGRES_URL (Neon/Vercel) + LLM_API_KEY
 npm run dev               # http://localhost:3000
 ```
 
-Production:
+Blob is optional locally — without `BLOB_READ_WRITE_TOKEN`, files are written to `./workspace`.
 
-```bash
-npm run build && npm start
-```
+## Configure the AI
 
-> `better-sqlite3` is a native module; `npm install` compiles it (needs a C++ toolchain +
-> Python on the host). Prebuilt binaries are used when available.
-
-## Configure the AI (two options)
-
-1. **UI** — open **Settings**, enter Base URL + API key + model, click **Test connection**.
-2. **.env** — set `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`.
-
-The API key is stored server‑side (SQLite) and never returned to the browser in full.
-Local endpoints (Ollama/LM Studio/vLLM on localhost) work without a key.
-
-Optional: add `TAVILY_API_KEY` for higher‑quality search; otherwise DuckDuckGo is used.
+Use the **Settings** page (Base URL + API key + model, with a **Test connection** button), or set
+`LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` in `.env`. Keys are stored server‑side and never
+returned to the browser in full. Local endpoints (Ollama/LM Studio/vLLM) need no key.
 
 ## The example objective
-
-Paste this into an agent and press Run:
 
 > Research the top 10 AI coding tools, compare their pricing and capabilities, create a
 > spreadsheet, generate a detailed report and save everything in a project folder.
 
-The agent will: plan → research in parallel → collect/validate → build the spreadsheet →
-write the report → save files → summarize. Deliverables appear under **Files** (in `./workspace`).
+The agent plans → researches in parallel → validates → builds the spreadsheet → writes the
+report → saves files (to Blob) → summarizes. Deliverables appear under **Files**.
 
 ## Architecture
 
 ```
 src/
-  app/api/            REST + SSE routes
-    agents/           CRUD + run + tasks
-    tasks/control     pause / resume / cancel
+  app/api/            REST + SSE routes (nodejs runtime, force-dynamic)
+    agents/           CRUD + run (waitUntil) + tasks
+    tasks/control     pause / resume / cancel (DB-backed)
     logs/stream       live SSE log feed
     settings/         config + connection test
-    dashboard/        metrics
-    files/ memory/ schedule/
+    dashboard/ files/ memory/ schedule/
   lib/
-    db.ts             SQLite schema + handle
+    db.ts             @vercel/postgres schema + lazy init
+    storage.ts        Vercel Blob (prod) / local fs (dev) + scratch dir
     llm.ts            OpenAI-compatible client + JSON repair
     workflow.ts       planner + parallel/dependency executor + retries
     tools/            search, browse, file, code, spreadsheet, http, schedule
-    memory.ts         persistent project/agent memory
-    logger.ts         structured logs
+    memory.ts logger.ts
   components/         dashboard, agent workspace, console, workflow, settings…
 ```
 
 ### Workflow engine
 
 1. `generatePlan` asks the model for 3–8 steps, each bound to one tool, with `dependsOn`.
-2. Steps whose dependencies are satisfied run **in parallel** (bounded by the agent's
-   `maxParallel`).
-3. Each step asks the model for tool arguments (using prior results as context), dispatches
-   the tool, and **retries up to 3×** with backoff on failure.
-4. Steps depending on a failed step are marked **blocked**; task ends `completed` or `failed`.
-5. A final model call writes the summary. Everything persists to SQLite + memory.
+2. Steps whose dependencies are met run **in parallel** (bounded by `maxParallel`).
+3. Each step asks the model for tool arguments (using prior results), dispatches the tool, and
+   **retries up to 3×** with backoff.
+4. Steps depending on a failed step are **blocked**; the task ends `completed` or `failed`.
+5. A final model call writes the summary. State persists to Postgres + memory.
 
-### Cancellation / pause
-
-`cancel` sets a cooperative flag checked between steps. `pause`/`resume` toggle agent status
-(the in‑flight step finishes first). State is always read from the DB, so the UI stays in sync.
+Pause/resume/cancel are **DB-backed** so they work across serverless instances.
 
 ## Tests
 
 ```bash
-npm test                                   # pure-logic unit tests (no server needed)
-BASE_URL=http://localhost:3000 node tests/integration.test.mjs   # API integration
+npm test                                                        # pure-logic unit tests
+BASE_URL=http://localhost:3000 node tests/integration.test.mjs  # API integration
 ```
-
-## Deployment (Vercel)
-
-- Set env vars in the Vercel project settings (or use the in‑app Settings page once).
-- **Note:** long‑running objectives use background execution, which is reliable on a
-  persistent Node host (`npm start`, a VM, or a container). On Vercel's serverless model,
-  work kicked off after the HTTP response may be cut short — use a persistent host for
-  production agent runs, or move `runObjective` to a queue/worker.
 
 ## Security notes
 
-- API keys stay server‑side; only a masked preview is sent to the client.
-- File tools are sandboxed to `./workspace` with path‑traversal protection.
-- Code execution runs in an isolated temp dir with a 20s timeout. It is **not** a hard
-  security sandbox — run untrusted code only on a host you control.
+- API keys stay server‑side; only a masked preview reaches the client.
+- File tools are sandboxed to the workspace with path‑traversal protection; on Vercel,
+  deliverables go to Blob.
+- Code execution runs in an isolated temp dir with a 20s timeout — not a hard security sandbox;
+  run untrusted code only on a host you control.
 - All user input is validated with zod at the API boundary.
+- This app has **no authentication** — anyone with the URL can create agents and spend your
+  LLM credits. Add auth (e.g., Vercel's password protection or NextAuth) before public use.

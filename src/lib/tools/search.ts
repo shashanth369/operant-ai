@@ -1,11 +1,9 @@
-import { db } from "../db";
+import { sql, initDb } from "../db";
 
-function tavilyKey(): string {
-  return (
-    (db.prepare("SELECT value FROM settings WHERE key='tavily'").get("tavily") as
-      | { value: string }
-      | undefined)?.value || process.env.TAVILY_API_KEY || ""
-  );
+async function tavilyKey(): Promise<string> {
+  await initDb();
+  const r = await sql`SELECT value FROM settings WHERE key='tavily'`;
+  return (r.rows[0]?.value as string) || process.env.TAVILY_API_KEY || "";
 }
 
 interface Result {
@@ -52,7 +50,7 @@ async function tavily(query: string): Promise<Result[]> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      api_key: tavilyKey(),
+      api_key: await tavilyKey(),
       query,
       max_results: 8,
       include_answer: false,
@@ -71,7 +69,7 @@ export async function webSearch(query: string): Promise<string> {
   if (!query?.trim()) throw new Error("Empty query");
   let results: Result[];
   try {
-    results = tavilyKey() ? await tavily(query) : await ddg(query);
+    results = (await tavilyKey()) ? await tavily(query) : await ddg(query);
   } catch (e) {
     results = await ddg(query); // fallback
   }

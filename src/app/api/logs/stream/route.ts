@@ -1,7 +1,12 @@
-import { db } from "@/lib/db";
+import { sql, initDb } from "@/lib/db";
 
-// Live log stream via Server-Sent Events
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
+// Live log stream via Server-Sent Events (polls Postgres).
 export async function GET(req: Request) {
+  await initDb();
   const { searchParams } = new URL(req.url);
   const agentId = searchParams.get("agentId");
   const since = Number(searchParams.get("since") || 0);
@@ -13,28 +18,28 @@ export async function GET(req: Request) {
   const stream = new ReadableStream({
     start(controller) {
       const send = (event: string, data: any) => {
-        controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          closed = true;
+        }
       };
       send("open", { ok: true });
 
-      const poll = () => {
+      const poll = async () => {
         if (closed) return;
         try {
-          const rows = (
-            agentId
-              ? db
-                  .prepare("SELECT * FROM logs WHERE id>? AND agent_id=? ORDER BY id ASC LIMIT 200")
-                  .all(lastId, agentId)
-              : db.prepare("SELECT * FROM logs WHERE id>? ORDER BY id ASC LIMIT 200").all(lastId)
-          ) as any[];
-          for (const r of rows) {
-            lastId = r.id;
-            send("log", r);
+          const r = agentId
+            ? await sql`SELECT * FROM logs WHERE id > ${lastId} AND agent_id=${agentId} ORDER BY id ASC LIMIT 200`
+            : await sql`SELECT * FROM logs WHERE id > ${lastId} ORDER BY id ASC LIMIT 200`;
+          for (const row of r.rows as any[]) {
+            lastId = Number(row.id);
+            send("log", row);
           }
         } catch {}
-        setTimeout(poll, 1000);
+        if (!closed) setTimeout(poll, 1000);
       };
-      poll();
+      void poll();
 
       req.signal.addEventListener("abort", () => {
         closed = true;

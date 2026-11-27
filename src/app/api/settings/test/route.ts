@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { chat } from "@/lib/llm";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
 // Connection test for settings.
 export async function POST() {
   try {

@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
+import { sql, initDb } from "@/lib/db";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
-  const tasks = db
-    .prepare("SELECT * FROM tasks WHERE agent_id=? ORDER BY created_at DESC")
-    .all(params.id)
-    .map((t: any) => ({ ...t, plan: JSON.parse(t.plan) }));
+  await initDb();
+  const r = await sql`SELECT * FROM tasks WHERE agent_id=${params.id} ORDER BY created_at DESC`;
+  const tasks = (r.rows as any[]).map((t) => ({ ...t, plan: JSON.parse(t.plan) }));
   return NextResponse.json(tasks);
 }

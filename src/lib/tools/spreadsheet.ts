@@ -1,7 +1,5 @@
-import { safePath, relPath } from "../workspace";
 import * as XLSX from "xlsx";
-import fs from "fs";
-import path from "path";
+import { putFile, putFileBuffer } from "../storage";
 
 /** Create an xlsx or csv from a 2D array (first row = headers). */
 export async function createSpreadsheet(
@@ -9,17 +7,21 @@ export async function createSpreadsheet(
   rows: (string | number)[][],
   sheetName = "Sheet1"
 ): Promise<string> {
-  const abs = safePath(file);
-  fs.mkdirSync(path.dirname(abs), { recursive: true });
   const ws = XLSX.utils.aoa_to_sheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31) || "Sheet1");
-  if (file.toLowerCase().endsWith(".csv")) {
-    XLSX.writeFile(wb, abs, { bookType: "csv" });
+
+  const isCsv = file.toLowerCase().endsWith(".csv");
+  const target = isCsv ? file : file.endsWith(".xlsx") ? file : file + ".xlsx";
+
+  if (isCsv) {
+    const csv = XLSX.utils.sheet_to_csv(ws);
+    await putFile(target, csv);
   } else {
-    XLSX.writeFile(wb, abs.endsWith(".xlsx") ? abs : abs + ".xlsx");
+    const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+    await putFileBuffer(target, buf);
   }
-  return `Created spreadsheet ${relPath(abs)} with ${rows.length} rows`;
+  return `Created spreadsheet ${target} with ${rows.length} rows`;
 }
 
 /** Summarize a numeric column: count, sum, mean, min, max. */

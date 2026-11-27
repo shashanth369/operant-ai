@@ -1,7 +1,7 @@
 import { spawn } from "child_process";
 import fs from "fs";
 import path from "path";
-import { safePath, relPath, WORKSPACE_ROOT } from "../workspace";
+import { scratchDir } from "../storage";
 
 const TIMEOUT_MS = 20_000;
 
@@ -28,7 +28,7 @@ function run(cmd: string, args: string[], cwd: string): Promise<{ code: number; 
 
 /** Execute code in an isolated temp dir inside the workspace. No network by default is not enforceable here, so we sandbox the filesystem. */
 export async function runCode(language: string, code: string): Promise<string> {
-  const dir = fs.mkdtempSync(path.join(WORKSPACE_ROOT, ".sandbox-"));
+  const dir = scratchDir();
   try {
     if (language === "python") {
       const f = path.join(dir, "main.py");

@@ -72,7 +72,7 @@ export async function dispatchTool(
         );
         break;
       case "schedule":
-        output = scheduleTask(ctx.agentId, ctx.taskId, String(args.when || "later"), String(args.note || ""));
+        output = await scheduleTask(ctx.agentId, ctx.taskId, String(args.when || "later"), String(args.note || ""));
         break;
       default:
         return { ok: false, output: `Unknown tool: ${name}` };

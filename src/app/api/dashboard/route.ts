@@ -1,24 +1,23 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
+import { sql, initDb } from "@/lib/db";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const agents = db
-    .prepare(
-      "SELECT id,name,role,status,objective,updated_at FROM agents ORDER BY updated_at DESC"
-    )
-    .all();
-  const counts = db
-    .prepare("SELECT status, COUNT(*) c FROM tasks GROUP BY status")
-    .all() as { status: string; c: number }[];
+  await initDb();
+  const agents = (await sql`SELECT id,name,role,status,objective,updated_at FROM agents ORDER BY updated_at DESC`).rows;
+  const counts = (await sql`SELECT status, COUNT(*)::int AS c FROM tasks GROUP BY status`).rows as {
+    status: string;
+    c: number;
+  }[];
   const byStatus: Record<string, number> = {};
   counts.forEach((r) => (byStatus[r.status] = r.c));
 
-  const totalSteps = db
-    .prepare("SELECT plan FROM tasks")
-    .all() as { plan: string }[];
+  const plans = (await sql`SELECT plan FROM tasks`).rows as { plan: string }[];
   let stepsDone = 0,
     stepsTotal = 0;
-  for (const t of totalSteps) {
+  for (const t of plans) {
     try {
       const plan = JSON.parse(t.plan);
       stepsTotal += plan.length;
@@ -26,9 +25,7 @@ export async function GET() {
     } catch {}
   }
 
-  const recent = db
-    .prepare("SELECT * FROM logs ORDER BY id DESC LIMIT 12")
-    .all() as any[];
+  const recent = (await sql`SELECT * FROM logs ORDER BY id DESC LIMIT 12`).rows;
 
   const completedTasks = byStatus["completed"] || 0;
   const finishedTasks =
@@ -45,6 +42,6 @@ export async function GET() {
     successRate,
     stepsDone,
     stepsTotal,
-    recent: recent.reverse(),
+    recent: (recent as any[]).reverse(),
   });
 }

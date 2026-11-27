@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
-import { db, now } from "@/lib/db";
+import { sql, initDb, now } from "@/lib/db";
 import { z } from "zod";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   try {
@@ -12,28 +15,25 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         maxParallel: z.number().int().min(1).max(6).optional(),
       })
       .parse(await req.json());
-    const cur = db.prepare("SELECT * FROM agents WHERE id=?").get(params.id) as any;
+    await initDb();
+    const cur = (await sql`SELECT * FROM agents WHERE id=${params.id}`).rows[0] as any;
     if (!cur) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    db.prepare(
-      "UPDATE agents SET name=?, role=?, model=?, max_parallel=?, updated_at=? WHERE id=?"
-    ).run(
-      patch.name ?? cur.name,
-      patch.role ?? cur.role,
-      patch.model !== undefined ? patch.model : cur.model,
-      patch.maxParallel ?? cur.max_parallel,
-      now(),
-      params.id
-    );
-    return NextResponse.json(db.prepare("SELECT * FROM agents WHERE id=?").get(params.id));
+    await sql`UPDATE agents SET name=${patch.name ?? cur.name}, role=${patch.role ?? cur.role},
+              model=${patch.model !== undefined ? patch.model : cur.model},
+              max_parallel=${patch.maxParallel ?? cur.max_parallel}, updated_at=${now()}
+              WHERE id=${params.id}`;
+    const r = await sql`SELECT * FROM agents WHERE id=${params.id}`;
+    return NextResponse.json(r.rows[0]);
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 400 });
   }
 }
 
 export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
-  db.prepare("DELETE FROM agents WHERE id=?").run(params.id);
-  db.prepare("DELETE FROM tasks WHERE agent_id=?").run(params.id);
-  db.prepare("DELETE FROM logs WHERE agent_id=?").run(params.id);
-  db.prepare("DELETE FROM memory WHERE agent_id=?").run(params.id);
+  await initDb();
+  await sql`DELETE FROM agents WHERE id=${params.id}`;
+  await sql`DELETE FROM tasks WHERE agent_id=${params.id}`;
+  await sql`DELETE FROM logs WHERE agent_id=${params.id}`;
+  await sql`DELETE FROM memory WHERE agent_id=${params.id}`;
   return NextResponse.json({ ok: true });
 }
