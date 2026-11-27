@@ -30,7 +30,7 @@ function normalize(rel: string): string {
 export async function putFile(rel: string, content: string): Promise<string> {
   const key = normalize(rel);
   if (useBlob()) {
-    await put(PREFIX + key, content, { access: "public", allowOverwrite: true });
+    await put(PREFIX + key, content, { access: "public", addRandomSuffix: false });
     return key;
   }
   const abs = safeLocal(key);
@@ -42,7 +42,7 @@ export async function putFile(rel: string, content: string): Promise<string> {
 export async function putFileBuffer(rel: string, buf: Buffer): Promise<string> {
   const key = normalize(rel);
   if (useBlob()) {
-    await put(PREFIX + key, buf, { access: "public", allowOverwrite: true });
+    await put(PREFIX + key, buf, { access: "public", addRandomSuffix: false });
     return key;
   }
   const abs = safeLocal(key);
