@@ -213,7 +213,7 @@ export async function runObjective(agentId: string, taskId: string, objective: s
         break;
       }
 
-      const maxParallel = Math.max(1, agent.maxParallel || 3);
+      const maxParallel = Math.max(1, agent.max_parallel || 3);
       const batch = ready.slice(0, maxParallel);
       const ctx = priorResults();
       await Promise.all(batch.map((s) => runStep(agent, taskId, objective, plan, s, ctx)));

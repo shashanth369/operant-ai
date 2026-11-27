@@ -14,10 +14,10 @@ export interface Agent {
   role: string;
   objective: string | null;
   status: AgentStatus;
-  model: string;
-  maxParallel: number;
-  createdAt: number;
-  updatedAt: number;
+  model: string | null;
+  max_parallel: number;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface PlanStep {
@@ -36,13 +36,13 @@ export interface PlanStep {
 
 export interface TaskRow {
   id: string;
-  agentId: string;
+  agent_id: string;
   objective: string;
   status: TaskStatus;
   plan: PlanStep[];
   summary: string | null;
-  createdAt: number;
-  updatedAt: number;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface LogRow {
